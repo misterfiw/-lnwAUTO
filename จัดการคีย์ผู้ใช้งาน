@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>จัดการคีย์ผู้ใช้งาน</title>
+<style>:root{color-scheme:light dark}body{font:14px sans-serif;margin:20px}input,button{font:inherit;padding:6px;margin:2px}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{border:1px solid #8886;padding:5px;text-align:left}.wrap{overflow-x:auto}#msg{font-weight:bold}</style>
+<h2>จัดการคีย์ผู้ใช้งาน</h2>
+<fieldset><legend>เชื่อมต่อ Worker</legend>
+<input id="api" placeholder="ลิงก์ Worker เช่น https://xxx.workers.dev" size="40">
+<input id="token" type="password" placeholder="Admin token">
+<button id="load">เชื่อมต่อ / รีเฟรชรายการ</button> <span id="msg"></span>
+</fieldset>
+<p><input id="name" placeholder="ชื่อลูกค้า"><label>หมดอายุ <input id="exp" type="date"></label><button id="add">+ สร้างคีย์</button></p>
+<div class="wrap"><table><thead><tr><th>ลูกค้า</th><th>เครื่องที่ล็อคไว้</th><th>หมดอายุ</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody id="rows"></tbody></table></div>
+<script>
+const $ = id => document.getElementById(id);
+$('api').value = localStorage.getItem('api') || '';
+$('token').value = sessionStorage.getItem('tok') || ''; // token ไม่ถูกจำข้ามเซสชัน
+let rows = [];
+
+async function call(path, body) {
+  const api = $('api').value.trim().replace(/\/$/, ''); localStorage.setItem('api', api);
+  const tok = $('token').value.trim(); sessionStorage.setItem('tok', tok);
+  const res = await fetch(api + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: 'Bearer ' + tok, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.ok === false) throw new Error(j.msg || ('HTTP ' + res.status));
+  return j;
+}
+
+function render() {
+  $('rows').replaceChildren(...rows.map(u => {
+    const tr = document.createElement('tr');
+    for (const v of [u.name, u.device || '— ยังไม่ล็อค —', u.exp || 'ไม่มี', u.status === 'active' ? 'ใช้งาน' : 'ระงับ']) tr.insertCell().textContent = v;
+    const cell = tr.insertCell();
+    const btn = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; cell.append(b); };
+    btn('ปลดล็อคเครื่อง', async () => { try { await call('/admin/update', { hash: u.hash, patch: { device: '' } }); refresh(); } catch (e) { $('msg').textContent = e.message; } });
+    btn(u.status === 'active' ? 'ระงับ' : 'เปิดใช้', async () => { try { await call('/admin/update', { hash: u.hash, patch: { status: u.status === 'active' ? 'suspended' : 'active' } }); refresh(); } catch (e) { $('msg').textContent = e.message; } });
+    btn('วันหมดอายุ', async () => {
+      const d = prompt('ปปปป-ดด-วว (ค.ศ.) เว้นว่าง = ไม่หมดอายุ', u.exp);
+      if (d === null || !/^(\d{4}-\d{2}-\d{2})?$/.test(d)) return;
+      try { await call('/admin/update', { hash: u.hash, patch: { exp: d } }); refresh(); } catch (e) { $('msg').textContent = e.message; }
+    });
+    btn('ลบ', async () => { if (!confirm('ลบคีย์ของ ' + u.name + '? (ลูกค้าใช้คีย์นี้ต่อไม่ได้)')) return; try { await call('/admin/delete', { hash: u.hash }); refresh(); } catch (e) { $('msg').textContent = e.message; } });
+    return tr;
+  }));
+}
+
+async function refresh() {
+  try { rows = (await call('/admin/list')).rows; $('msg').textContent = 'เชื่อมต่อแล้ว · ' + rows.length + ' คีย์'; render(); }
+  catch (e) { $('msg').textContent = e.message; }
+}
+
+$('load').onclick = refresh;
+$('add').onclick = async () => {
+  try {
+    const r = await call('/admin/create', { name: $('name').value.trim() || 'ไม่ระบุชื่อ', exp: $('exp').value });
+    $('name').value = '';
+    await navigator.clipboard.writeText(r.key).catch(() => {});
+    alert('คีย์ใหม่ (คัดลอกไว้ให้แล้ว เก็บไว้ให้ดี ดูซ้ำอีกไม่ได้):\n' + r.key);
+    refresh();
+  } catch (e) { $('msg').textContent = e.message; }
+};
+if ($('api').value) refresh();
+</script></html>
